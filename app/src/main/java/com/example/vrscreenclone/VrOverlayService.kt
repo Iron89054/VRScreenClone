@@ -102,11 +102,31 @@ class VrOverlayService : Service() {
         screenHeight = minOf(metrics.widthPixels, metrics.heightPixels) / 2
         screenDensity = metrics.densityDpi
 
-        vrView = VrDualView(this)
+        vrView = VrDualView(this).apply {
+            // Сразу прячем VR-слой на время 5-секундного отсчёта, чтобы не было рекурсии
+            visibility = View.GONE
+        }
+        isPaused = true
+
         val stopButton = Button(this).apply {
             text = "✕"
-            alpha = 0.5f
+            alpha = 0.6f
             setOnClickListener { stopSelf() }
+        }
+
+        val toggleButton = Button(this).apply {
+            text = "👁"
+            alpha = 0.6f
+            setOnClickListener {
+                isPaused = !isPaused
+                vrView?.visibility = if (isPaused) View.GONE else View.VISIBLE
+            }
+        }
+
+        val topButtonsRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(toggleButton, android.widget.LinearLayout.LayoutParams(120, 120))
+            addView(stopButton, android.widget.LinearLayout.LayoutParams(120, 120))
         }
 
         rootLayout = object : FrameLayout(this) {
@@ -125,7 +145,11 @@ class VrOverlayService : Service() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             ))
-            addView(stopButton, FrameLayout.LayoutParams(120, 120, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(topButtonsRow, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ))
         }
 
         val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -152,13 +176,20 @@ class VrOverlayService : Service() {
             }
         }
 
-
         windowManager?.addView(rootLayout, params)
 
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = projectionManager.getMediaProjection(resultCode, data)
 
         val mainHandler = Handler(Looper.getMainLooper())
+
+        Toast.makeText(this, "Откройте игру! VR включится через 5 секунд...", Toast.LENGTH_LONG).show()
+        mainHandler.postDelayed({
+            if (rootLayout != null) {
+                isPaused = false
+                vrView?.visibility = View.VISIBLE
+            }
+        }, 5000L)
 
         mediaProjection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
@@ -209,6 +240,7 @@ class VrOverlayService : Service() {
             }
         }, mainHandler)
     }
+
 
     override fun onDestroy() {
         super.onDestroy()
