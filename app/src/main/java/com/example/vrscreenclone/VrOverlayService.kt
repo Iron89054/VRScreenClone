@@ -250,17 +250,14 @@ class VrOverlayService : Service() {
             val ry = rect.height() / 2f
             if (rx <= 0f || ry <= 0f) return
 
-            // Коэффициент нормализации, чтобы углы не вылезали за пределы рамки
-            val maxR2 = 2f
-            val norm = 1f + k * maxR2
-
+            // Отрицательная дисторсия: сжимает углы и выгибает края наружу (бочкообразный эффект)
             var idx = 0
             for (row in 0..meshRows) {
                 val ny = (row.toFloat() / meshRows) * 2f - 1f
                 for (col in 0..meshCols) {
                     val nx = (col.toFloat() / meshCols) * 2f - 1f
                     val r2 = nx * nx + ny * ny
-                    val factor = (1f + k * r2) / norm
+                    val factor = (1f - k * r2).coerceAtLeast(0.1f)
 
                     meshVerts[idx++] = cx + nx * rx * factor
                     meshVerts[idx++] = cy + ny * ry * factor
