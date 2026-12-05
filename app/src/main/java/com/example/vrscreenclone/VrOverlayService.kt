@@ -105,7 +105,7 @@ class VrOverlayService : Service() {
         vrView = VrDualView(this)
         val stopButton = Button(this).apply {
             text = "✕"
-            alpha = 0.4f
+            alpha = 0.5f
             setOnClickListener { stopSelf() }
         }
 
@@ -146,6 +146,7 @@ class VrOverlayService : Service() {
         ).apply {
             screenOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
+
         windowManager?.addView(rootLayout, params)
 
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -153,7 +154,6 @@ class VrOverlayService : Service() {
 
         val mainHandler = Handler(Looper.getMainLooper())
 
-        // Обязательный callback для Android 14+ перед запуском захвата экрана
         mediaProjection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 mainHandler.post { stopSelf() }
@@ -219,6 +219,10 @@ class VrOverlayService : Service() {
     private class VrDualView(context: Context) : View(context) {
         private var currentBitmap: Bitmap? = null
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val prefs = context.getSharedPreferences("vr_prefs", Context.MODE_PRIVATE)
+        private val leftClipPath = Path()
+        private val rightClipPath = Path()
+        private val tempRectF = RectF()
         private val dividerPaint = Paint().apply {
             color = Color.BLACK
             strokeWidth = 8f
@@ -239,22 +243,51 @@ class VrOverlayService : Service() {
             val bmp = currentBitmap ?: return
             if (bmp.isRecycled) return
 
+            val ipdOffset = prefs.getInt("ipd_offset", 0)
+            val scaleFactor = prefs.getInt("scale_pct", 100) / 100f
+            val widthFactor = prefs.getInt("width_pct", 100) / 100f
+            val heightFactor = prefs.getInt("height_pct", 100) / 100f
+            val roundEnabled = prefs.getBoolean("round_enabled", true)
+            val roundRadius = if (roundEnabled) prefs.getInt("round_radius", 80).toFloat() else 0f
+
             val halfW = width / 2
             val h = height
 
-            val scale = minOf(halfW.toFloat() / bmp.width, h.toFloat() / bmp.height)
-            val drawW = (bmp.width * scale).toInt()
-            val drawH = (bmp.height * scale).toInt()
+            val baseScale = minOf(halfW.toFloat() / bmp.width, h.toFloat() / bmp.height)
+                        val drawW = (bmp.width * baseScale * scaleFactor * widthFactor).toInt()
+            val drawH = (bmp.height * baseScale * scaleFactor * heightFactor).toInt()
             val topOffset = (h - drawH) / 2
-            val leftEyeX = (halfW - drawW) / 2
-            val rightEyeX = halfW + (halfW - drawW) / 2
 
+            // Положительный ipdOffset раздвигает экраны дальше друг от друга, отрицательный — сдвигает к центру
+            val leftEyeX = (halfW - drawW) / 2 - (ipdOffset / 2)
+            val rightEyeX = halfW + (halfW - drawW) / 2 + (ipdOffset / 2)
             val leftRect = Rect(leftEyeX, topOffset, leftEyeX + drawW, topOffset + drawH)
             val rightRect = Rect(rightEyeX, topOffset, rightEyeX + drawW, topOffset + drawH)
 
+            // Отрисовка левого глаза с опциональным закруглением углов
+            canvas.save()
+            if (roundRadius > 0f) {
+                leftClipPath.reset()
+                tempRectF.set(leftRect)
+                leftClipPath.addRoundRect(tempRectF, roundRadius, roundRadius, Path.Direction.CW)
+                canvas.clipPath(leftClipPath)
+            }
             canvas.drawBitmap(bmp, null, leftRect, paint)
+            canvas.restore()
+
+            // Отрисовка правого глаза с опциональным закруглением углов
+            canvas.save()
+            if (roundRadius > 0f) {
+                rightClipPath.reset()
+                tempRectF.set(rightRect)
+                rightClipPath.addRoundRect(tempRectF, roundRadius, roundRadius, Path.Direction.CW)
+                canvas.clipPath(rightClipPath)
+            }
             canvas.drawBitmap(bmp, null, rightRect, paint)
+            canvas.restore()
+
             canvas.drawLine(halfW.toFloat(), 0f, halfW.toFloat(), h.toFloat(), dividerPaint)
         }
     }
 }
+
