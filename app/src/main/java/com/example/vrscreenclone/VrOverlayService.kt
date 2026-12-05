@@ -3,6 +3,8 @@ package com.example.vrscreenclone
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ServiceInfo
 import android.graphics.*
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -17,6 +19,7 @@ import android.util.DisplayMetrics
 import android.view.*
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 
 class VrOverlayService : Service() {
@@ -45,15 +48,24 @@ class VrOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                startForegroundNotification()
-                val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
-                val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(EXTRA_DATA)
+                try {
+                    startForegroundNotification()
+                    val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                    val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(EXTRA_DATA)
+                    }
+                    if (data != null) {
+                        setupOverlayAndCapture(code, data)
+                    } else {
+                        stopSelf()
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Ошибка VR: ${e.message}", Toast.LENGTH_LONG).show()
+                    stopSelf()
                 }
-                if (data != null) setupOverlayAndCapture(code, data)
             }
             ACTION_STOP -> stopSelf()
         }
@@ -71,7 +83,12 @@ class VrOverlayService : Service() {
             .setContentText("Дублирование экрана работает")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .build()
-        startForeground(1, notification)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     private fun setupOverlayAndCapture(resultCode: Int, data: Intent) {
@@ -81,7 +98,6 @@ class VrOverlayService : Service() {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         windowManager?.defaultDisplay?.getRealMetrics(metrics)
-        // Используем масштаб 0.5 для плавных 60 FPS без перегрева
         screenWidth = maxOf(metrics.widthPixels, metrics.heightPixels) / 2
         screenHeight = minOf(metrics.widthPixels, metrics.heightPixels) / 2
         screenDensity = metrics.densityDpi
@@ -95,7 +111,6 @@ class VrOverlayService : Service() {
 
         rootLayout = object : FrameLayout(this) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                // Перехват кнопки Start или R3 на геймпаде для паузы/возобновления VR-слоя
                 if (event.action == KeyEvent.ACTION_DOWN &&
                     (event.keyCode == KeyEvent.KEYCODE_BUTTON_START || event.keyCode == KeyEvent.KEYCODE_BUTTON_THUMBR)
                 ) {
@@ -106,8 +121,6 @@ class VrOverlayService : Service() {
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
-            isFocusableInTouchMode = true
-            requestFocus()
             addView(vrView, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -122,7 +135,6 @@ class VrOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        // FLAG_NOT_TOUCHABLE пропускает касания сквозь VR-картинку к игре!
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -132,13 +144,22 @@ class VrOverlayService : Service() {
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            screenOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            screenOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
 
         windowManager?.addView(rootLayout, params)
 
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = projectionManager.getMediaProjection(resultCode, data)
+
+        val mainHandler = Handler(Looper.getMainLooper())
+
+        // Обязательный callback для Android 14+ перед запуском захвата экрана
+        mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post { stopSelf() }
+            }
+        }, mainHandler)
 
         imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
         virtualDisplay = mediaProjection?.createVirtualDisplay(
@@ -149,40 +170,50 @@ class VrOverlayService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface,
             null,
-            Handler(Looper.getMainLooper())
+            mainHandler
         )
 
         imageReader?.setOnImageAvailableListener({ reader ->
+            val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             if (isPaused) {
-                reader.acquireLatestImage()?.close()
+                image.close()
                 return@setOnImageAvailableListener
             }
-            val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-            val planes = image.planes
-            val buffer = planes[0].buffer
-            val pixelStride = planes[0].pixelStride
-            val rowStride = planes[0].rowStride
-            val rowPadding = rowStride - pixelStride * screenWidth
+            try {
+                val planes = image.planes
+                val buffer = planes[0].buffer
+                val pixelStride = planes[0].pixelStride
+                val rowStride = planes[0].rowStride
+                val rowPadding = rowStride - pixelStride * screenWidth
 
-            val bitmap = Bitmap.createBitmap(
-                screenWidth + rowPadding / pixelStride,
-                screenHeight,
-                Bitmap.Config.ARGB_8888
-            )
-            bitmap.copyPixelsFromBuffer(buffer)
-            image.close()
+                val fullWidth = screenWidth + rowPadding / pixelStride
+                val tempBitmap = Bitmap.createBitmap(fullWidth, screenHeight, Bitmap.Config.ARGB_8888)
+                tempBitmap.copyPixelsFromBuffer(buffer)
 
-            val cropped = Bitmap.createBitmap(bitmap, 0, 0, screenWidth, screenHeight)
-            vrView?.updateFrame(cropped)
-        }, Handler(Looper.getMainLooper()))
+                val finalBitmap = if (fullWidth != screenWidth) {
+                    val cropped = Bitmap.createBitmap(tempBitmap, 0, 0, screenWidth, screenHeight)
+                    tempBitmap.recycle()
+                    cropped
+                } else {
+                    tempBitmap
+                }
+                vrView?.updateFrame(finalBitmap)
+            } catch (_: Exception) {
+            } finally {
+                image.close()
+            }
+        }, mainHandler)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        virtualDisplay?.release()
-        mediaProjection?.stop()
-        imageReader?.close()
-        rootLayout?.let { windowManager?.removeView(it) }
+        try {
+            virtualDisplay?.release()
+            mediaProjection?.stop()
+            imageReader?.close()
+            rootLayout?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {
+        }
         rootLayout = null
     }
 
@@ -195,19 +226,23 @@ class VrOverlayService : Service() {
         }
 
         fun updateFrame(bmp: Bitmap) {
+            val old = currentBitmap
             currentBitmap = bmp
             invalidate()
+            if (old != null && !old.isRecycled) {
+                old.recycle()
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             canvas.drawColor(Color.BLACK)
             val bmp = currentBitmap ?: return
+            if (bmp.isRecycled) return
 
             val halfW = width / 2
             val h = height
 
-            // Сохраняем пропорции экрана внутри каждой половины (левый и правый глаз)
             val scale = minOf(halfW.toFloat() / bmp.width, h.toFloat() / bmp.height)
             val drawW = (bmp.width * scale).toInt()
             val drawH = (bmp.height * scale).toInt()
