@@ -144,7 +144,7 @@ class VrOverlayService : Service() {
                     WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             PixelFormat.OPAQUE
         ).apply {
-            screenOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            screenOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
         windowManager?.addView(rootLayout, params)
 
