@@ -102,25 +102,66 @@ class VrOverlayService : Service() {
         screenHeight = minOf(metrics.widthPixels, metrics.heightPixels) / 2
         screenDensity = metrics.densityDpi
 
+        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        // Параметры окна: изначально компактное (только кнопки), чтобы не перекрывать экран
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            layoutType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            screenOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
         vrView = VrDualView(this).apply {
-            // Сразу прячем VR-слой на время 5-секундного отсчёта, чтобы не было рекурсии
             visibility = View.GONE
         }
         isPaused = true
 
+        // Функция переключения между мини-кнопками и полноэкранным VR
+        fun setVrActive(active: Boolean) {
+            isPaused = !active
+            if (active) {
+                vrView?.visibility = View.VISIBLE
+                params.width = WindowManager.LayoutParams.MATCH_PARENT
+                params.height = WindowManager.LayoutParams.MATCH_PARENT
+                params.format = PixelFormat.OPAQUE
+            } else {
+                vrView?.visibility = View.GONE
+                params.width = WindowManager.LayoutParams.WRAP_CONTENT
+                params.height = WindowManager.LayoutParams.WRAP_CONTENT
+                params.format = PixelFormat.TRANSLUCENT
+            }
+            if (rootLayout != null) {
+                windowManager?.updateViewLayout(rootLayout, params)
+            }
+        }
+
         val stopButton = Button(this).apply {
             text = "✕"
-            alpha = 0.6f
+            alpha = 0.7f
             setOnClickListener { stopSelf() }
         }
 
         val toggleButton = Button(this).apply {
             text = "👁"
-            alpha = 0.6f
-            setOnClickListener {
-                isPaused = !isPaused
-                vrView?.visibility = if (isPaused) View.GONE else View.VISIBLE
-            }
+            alpha = 0.7f
+            setOnClickListener { setVrActive(isPaused) }
         }
 
         val topButtonsRow = android.widget.LinearLayout(this).apply {
@@ -134,8 +175,7 @@ class VrOverlayService : Service() {
                 if (event.action == KeyEvent.ACTION_DOWN &&
                     (event.keyCode == KeyEvent.KEYCODE_BUTTON_START || event.keyCode == KeyEvent.KEYCODE_BUTTON_THUMBR)
                 ) {
-                    isPaused = !isPaused
-                    vrView?.visibility = if (isPaused) View.GONE else View.VISIBLE
+                    setVrActive(isPaused)
                     return true
                 }
                 return super.dispatchKeyEvent(event)
@@ -152,30 +192,6 @@ class VrOverlayService : Service() {
             ))
         }
 
-        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            layoutType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-            PixelFormat.OPAQUE
-        ).apply {
-            screenOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-
         windowManager?.addView(rootLayout, params)
 
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -183,11 +199,10 @@ class VrOverlayService : Service() {
 
         val mainHandler = Handler(Looper.getMainLooper())
 
-        Toast.makeText(this, "Откройте игру! VR включится через 5 секунд...", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Откройте игру! VR включится через 5 сек (или нажмите 👁)", Toast.LENGTH_LONG).show()
         mainHandler.postDelayed({
-            if (rootLayout != null) {
-                isPaused = false
-                vrView?.visibility = View.VISIBLE
+            if (rootLayout != null && isPaused) {
+                setVrActive(true)
             }
         }, 5000L)
 
@@ -240,6 +255,7 @@ class VrOverlayService : Service() {
             }
         }, mainHandler)
     }
+
 
 
     override fun onDestroy() {
