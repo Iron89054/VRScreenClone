@@ -27,3 +27,4 @@
             android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>
+
