@@ -215,18 +215,19 @@ class VrOverlayService : Service() {
         }
         rootLayout = null
     }
-
     private class VrDualView(context: Context) : View(context) {
         private var currentBitmap: Bitmap? = null
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val prefs = context.getSharedPreferences("vr_prefs", Context.MODE_PRIVATE)
-        private val leftClipPath = Path()
-        private val rightClipPath = Path()
-        private val tempRectF = RectF()
         private val dividerPaint = Paint().apply {
             color = Color.BLACK
             strokeWidth = 8f
         }
+
+        // Сетка 16x16 для оптического искривления линз (Barrel Distortion)
+        private val meshCols = 16
+        private val meshRows = 16
+        private val meshVerts = FloatArray((meshCols + 1) * (meshRows + 1) * 2)
 
         fun updateFrame(bmp: Bitmap) {
             val old = currentBitmap
@@ -235,6 +236,37 @@ class VrOverlayService : Service() {
             if (old != null && !old.isRecycled) {
                 old.recycle()
             }
+        }
+
+        private fun drawDistortedEye(canvas: Canvas, bmp: Bitmap, rect: Rect, k: Float) {
+            if (k <= 0.001f) {
+                canvas.drawBitmap(bmp, null, rect, paint)
+                return
+            }
+
+            val cx = rect.exactCenterX()
+            val cy = rect.exactCenterY()
+            val rx = rect.width() / 2f
+            val ry = rect.height() / 2f
+            if (rx <= 0f || ry <= 0f) return
+
+            // Коэффициент нормализации, чтобы углы не вылезали за пределы рамки
+            val maxR2 = 2f
+            val norm = 1f + k * maxR2
+
+            var idx = 0
+            for (row in 0..meshRows) {
+                val ny = (row.toFloat() / meshRows) * 2f - 1f
+                for (col in 0..meshCols) {
+                    val nx = (col.toFloat() / meshCols) * 2f - 1f
+                    val r2 = nx * nx + ny * ny
+                    val factor = (1f + k * r2) / norm
+
+                    meshVerts[idx++] = cx + nx * rx * factor
+                    meshVerts[idx++] = cy + ny * ry * factor
+                }
+            }
+            canvas.drawBitmapMesh(bmp, meshCols, meshRows, meshVerts, 0, null, 0, paint)
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -247,47 +279,32 @@ class VrOverlayService : Service() {
             val scaleFactor = prefs.getInt("scale_pct", 100) / 100f
             val widthFactor = prefs.getInt("width_pct", 100) / 100f
             val heightFactor = prefs.getInt("height_pct", 100) / 100f
-            val roundEnabled = prefs.getBoolean("round_enabled", true)
-            val roundRadius = if (roundEnabled) prefs.getInt("round_radius", 80).toFloat() else 0f
+            val lensEnabled = prefs.getBoolean("round_enabled", true)
+            // Переводим ползунок (0..300) в коэффициент дисторсии линз (0.0 .. 0.45)
+            val lensStrength = if (lensEnabled) (prefs.getInt("round_radius", 80) / 300f) * 0.45f else 0f
 
             val halfW = width / 2
             val h = height
 
             val baseScale = minOf(halfW.toFloat() / bmp.width, h.toFloat() / bmp.height)
-                        val drawW = (bmp.width * baseScale * scaleFactor * widthFactor).toInt()
+
+            val drawW = (bmp.width * baseScale * scaleFactor * widthFactor).toInt()
             val drawH = (bmp.height * baseScale * scaleFactor * heightFactor).toInt()
             val topOffset = (h - drawH) / 2
 
-            // Положительный ipdOffset раздвигает экраны дальше друг от друга, отрицательный — сдвигает к центру
             val leftEyeX = (halfW - drawW) / 2 - (ipdOffset / 2)
             val rightEyeX = halfW + (halfW - drawW) / 2 + (ipdOffset / 2)
+
             val leftRect = Rect(leftEyeX, topOffset, leftEyeX + drawW, topOffset + drawH)
             val rightRect = Rect(rightEyeX, topOffset, rightEyeX + drawW, topOffset + drawH)
 
-            // Отрисовка левого глаза с опциональным закруглением углов
-            canvas.save()
-            if (roundRadius > 0f) {
-                leftClipPath.reset()
-                tempRectF.set(leftRect)
-                leftClipPath.addRoundRect(tempRectF, roundRadius, roundRadius, Path.Direction.CW)
-                canvas.clipPath(leftClipPath)
-            }
-            canvas.drawBitmap(bmp, null, leftRect, paint)
-            canvas.restore()
-
-            // Отрисовка правого глаза с опциональным закруглением углов
-            canvas.save()
-            if (roundRadius > 0f) {
-                rightClipPath.reset()
-                tempRectF.set(rightRect)
-                rightClipPath.addRoundRect(tempRectF, roundRadius, roundRadius, Path.Direction.CW)
-                canvas.clipPath(rightClipPath)
-            }
-            canvas.drawBitmap(bmp, null, rightRect, paint)
-            canvas.restore()
+            drawDistortedEye(canvas, bmp, leftRect, lensStrength)
+            drawDistortedEye(canvas, bmp, rightRect, lensStrength)
 
             canvas.drawLine(halfW.toFloat(), 0f, halfW.toFloat(), h.toFloat(), dividerPaint)
         }
     }
 }
 
+
+   
