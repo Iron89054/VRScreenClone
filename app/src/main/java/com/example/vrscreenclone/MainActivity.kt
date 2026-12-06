@@ -40,6 +40,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (packageName == "com.example.visionosclone") {
+            startActivity(Intent(this, VisionActivity::class.java))
+            finish()
+            return
+        }
+
         projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val prefs = getSharedPreferences("vr_prefs", Context.MODE_PRIVATE)
 
