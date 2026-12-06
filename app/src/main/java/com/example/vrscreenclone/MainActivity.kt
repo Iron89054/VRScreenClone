@@ -135,19 +135,19 @@ class MainActivity : AppCompatActivity() {
         val roundEnabled = prefs.getBoolean("round_enabled", true)
         val roundRadius = prefs.getInt("round_radius", 80)
         val cbRound = CheckBox(this).apply {
-            text = "5. Включить закругление углов (Эффект линз)"
+            text = "5. Включить искривление линз"
             isChecked = roundEnabled
             setOnCheckedChangeListener { _, isChecked ->
                 prefs.edit().putBoolean("round_enabled", isChecked).apply()
             }
         }
-        val tvRound = TextView(this).apply { text = "Радиус закругления: ${roundRadius} px" }
+        val tvRound = TextView(this).apply { text = "Сила искривления линз: ${roundRadius}" }
         val sbRound = SeekBar(this).apply {
             max = 300
             progress = roundRadius
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    tvRound.text = "Радиус закругления: ${p} px"
+                    tvRound.text = "Сила искривления линз: ${p}"
                     prefs.edit().putInt("round_radius", p).apply()
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
@@ -216,7 +216,13 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
             return
         }
-        captureLauncher.launch(projectionManager.createScreenCaptureIntent())
+        val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val config = android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()
+            projectionManager.createScreenCaptureIntent(config)
+        } else {
+            projectionManager.createScreenCaptureIntent()
+        }
+        captureLauncher.launch(captureIntent)
     }
 
     private fun stopVrService() {
