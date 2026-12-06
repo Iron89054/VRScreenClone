@@ -14,6 +14,19 @@ android {
         versionCode 1
         versionName "1.0"
     }
+    flavorDimensions "appMode"
+    productFlavors {
+        vrclone {
+            dimension "appMode"
+            applicationId "com.example.vrscreenclone"
+            resValue "string", "app_name", "VR Screen Clone"
+        }
+        visionos {
+            dimension "appMode"
+            applicationId "com.example.visionosclone"
+            resValue "string", "app_name", "VisionOS"
+        }
+    }
 
     buildTypes {
         release {
